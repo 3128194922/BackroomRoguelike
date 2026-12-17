@@ -39,3 +39,4 @@ Minecraft 1.20.1 Forge 模组。玩家进入后室后有 20 分钟探索时间�
 
 - 撤离电台方块模型与贴图沿用 Rainbow Power 的炮兵电台素材；启动音效为 OpenGameArt "Frequency Static Sound Effects"（CC0）。
 - 电台呼叫器图标为手绘 16×16 像素素材，配色与撤离电台一致。
+- 后室通行证图标为 16×16 像素素材，透明底。
