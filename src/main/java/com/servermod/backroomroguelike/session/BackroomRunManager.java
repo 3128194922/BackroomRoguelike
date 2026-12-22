@@ -176,6 +176,18 @@ public final class BackroomRunManager {
         return EXTRACTIONS.containsKey(player.getUUID());
     }
 
+    public static boolean extractInPlace(ServerPlayer player) {
+        if (!isBackroom(player.level()) || !hasActiveRun(player)) {
+            player.sendSystemMessage(Component.literal("当前没有可结算的后室本局。"));
+            return false;
+        }
+        BackroomRunData data = BackroomRunData.get(player.serverLevel());
+        BackroomRunData.Run run = data.get(player.getUUID());
+        if (run == null) return false;
+        completeExtraction(player, data, run, "已原地撤离，物品已保留。");
+        return true;
+    }
+
     @SubscribeEvent
     public static void playerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
@@ -228,12 +240,7 @@ public final class BackroomRunManager {
             return;
         }
         if (player.level().getGameTime() >= extraction.endsAt()) {
-            EXTRACTIONS.remove(player.getUUID());
-            finishRun(player, data, run);
-            player.displayClientMessage(Component.empty(), true);
-            restoreGameMode(player, run);
-            returnToOrigin(player, run);
-            player.sendSystemMessage(Component.literal("撤离成功，物品已保留。"));
+            completeExtraction(player, data, run, "撤离成功，物品已保留。");
             return;
         }
         long remainingTicks = extraction.endsAt() - player.level().getGameTime();
@@ -421,6 +428,16 @@ public final class BackroomRunManager {
         BackroomNetwork.sendTimer(player, -1L);
         player.displayClientMessage(Component.empty(), true);
         queueCleanup(player.getServer(), finished.run() == null ? run : finished.run(), finished.visitedChunks());
+    }
+
+    private static void completeExtraction(ServerPlayer player, BackroomRunData data, BackroomRunData.Run run,
+                                           String message) {
+        EXTRACTIONS.remove(player.getUUID());
+        finishRun(player, data, run);
+        player.displayClientMessage(Component.empty(), true);
+        restoreGameMode(player, run);
+        returnToOrigin(player, run);
+        player.sendSystemMessage(Component.literal(message));
     }
 
     private static void queueCleanup(MinecraftServer server, BackroomRunData.Run run, Set<Long> visitedChunks) {
