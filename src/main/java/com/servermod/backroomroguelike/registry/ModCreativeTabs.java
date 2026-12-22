@@ -22,6 +22,7 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.BACKROOM_ENTRY.get());
                         output.accept(ModItems.RADIO_CALLER.get());
                         output.accept(ModItems.MEMORY_PHOTO.get());
+                        output.accept(ModItems.FAMILY_PHOTO.get());
                         output.accept(ModItems.EXTRACTION_POINT.get());
                     })
                     .build()

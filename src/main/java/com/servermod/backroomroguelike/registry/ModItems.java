@@ -2,6 +2,7 @@ package com.servermod.backroomroguelike.registry;
 
 import com.servermod.backroomroguelike.BackroomRoguelike;
 import com.servermod.backroomroguelike.item.BackroomEntryItem;
+import com.servermod.backroomroguelike.item.FamilyPhotoItem;
 import com.servermod.backroomroguelike.item.MemoryPhotoItem;
 import com.servermod.backroomroguelike.item.RadioCallerItem;
 import net.minecraft.world.item.BlockItem;
@@ -25,6 +26,9 @@ public final class ModItems {
     );
     public static final RegistryObject<Item> MEMORY_PHOTO = ITEMS.register(
             "memory_photo", () -> new MemoryPhotoItem(new Item.Properties().stacksTo(1))
+    );
+    public static final RegistryObject<Item> FAMILY_PHOTO = ITEMS.register(
+            "family_photo", () -> new FamilyPhotoItem(new Item.Properties().stacksTo(1))
     );
 
     private ModItems() {
