@@ -416,8 +416,6 @@ public final class BackroomRunManager {
 
     private static void finishRun(ServerPlayer player, BackroomRunData data, BackroomRunData.Run run) {
         BackroomRunData.FinishedRun finished = data.finish(player.getUUID());
-        BackroomHunterManager.onRunFinished(player.serverLevel(), player.getUUID(),
-                finished.run() == null ? run : finished.run());
         PENDING_ENTRIES.remove(player.getUUID());
         EXTRACTIONS.remove(player.getUUID());
         BackroomNetwork.sendTimer(player, -1L);
