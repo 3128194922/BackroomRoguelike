@@ -34,13 +34,19 @@ public final class FamilyPhotoItem extends Item {
             serverPlayer.sendSystemMessage(Component.literal("全家福只能在后室内使用。"));
             return InteractionResultHolder.fail(stack);
         }
-        if (!BackroomRunManager.extractInPlace(serverPlayer)) return InteractionResultHolder.fail(stack);
+        if (!BackroomRunManager.hasActiveRun(serverPlayer)) {
+            serverPlayer.sendSystemMessage(Component.literal("当前没有可结算的后室本局。"));
+            return InteractionResultHolder.fail(stack);
+        }
         ItemStack brokenPhoto = stack.copy();
-        stack.shrink(1);
-        level.playSound(null, player.blockPosition(), SoundEvents.ITEM_BREAK, SoundSource.PLAYERS, 1.0F, 1.0F);
-        if (level instanceof ServerLevel serverLevel) {
+        if (!BackroomRunManager.extractInPlace(serverPlayer)) return InteractionResultHolder.fail(stack);
+        ServerPlayer current = serverPlayer.getServer().getPlayerList().getPlayer(serverPlayer.getUUID());
+        if (current == null) current = serverPlayer;
+        BackroomRunManager.requestFamilyPhotoConsumption(current);
+        if (current.level() instanceof ServerLevel serverLevel) {
+            serverLevel.playSound(null, current.blockPosition(), SoundEvents.ITEM_BREAK, SoundSource.PLAYERS, 1.0F, 1.0F);
             serverLevel.sendParticles(new ItemParticleOption(ParticleTypes.ITEM, brokenPhoto),
-                    player.getX(), player.getY() + 0.6D, player.getZ(),
+                    current.getX(), current.getY() + 0.6D, current.getZ(),
                     12, 0.25D, 0.25D, 0.25D, 0.05D);
         }
         return InteractionResultHolder.consume(stack);

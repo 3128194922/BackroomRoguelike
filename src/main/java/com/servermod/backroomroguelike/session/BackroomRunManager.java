@@ -60,6 +60,7 @@ public final class BackroomRunManager {
     private static final String PLAYER_PERSISTED = "PlayerPersisted";
     private static final String RETURN_MODE_KEY = "BackroomReturnGameMode";
     private static final String KEEP_XP_KEY = "BackroomKeepXp";
+    private static final String FAMILY_PHOTO_CONSUME_KEY = "BackroomFamilyPhotoConsume";
 
     private static final Map<UUID, Extraction> EXTRACTIONS = new HashMap<>();
     private static final Set<UUID> PENDING_ENTRIES = new HashSet<>();
@@ -176,6 +177,10 @@ public final class BackroomRunManager {
         return EXTRACTIONS.containsKey(player.getUUID());
     }
 
+    public static void requestFamilyPhotoConsumption(ServerPlayer player) {
+        persisted(player).putBoolean(FAMILY_PHOTO_CONSUME_KEY, true);
+    }
+
     public static boolean extractInPlace(ServerPlayer player) {
         if (!isBackroom(player.level()) || !hasActiveRun(player)) {
             player.sendSystemMessage(Component.literal("当前没有可结算的后室本局。"));
@@ -191,6 +196,10 @@ public final class BackroomRunManager {
     @SubscribeEvent
     public static void playerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
+        if (persisted(player).getBoolean(FAMILY_PHOTO_CONSUME_KEY)) {
+            consumeOneFamilyPhoto(player);
+            persisted(player).remove(FAMILY_PHOTO_CONSUME_KEY);
+        }
         BackroomRunData data = BackroomRunData.get(player.serverLevel());
         UUID playerId = player.getUUID();
         BackroomRunData.Run run = data.get(playerId);
@@ -504,6 +513,17 @@ public final class BackroomRunManager {
 
     private static void markKeepXp(ServerPlayer player) {
         persisted(player).putBoolean(KEEP_XP_KEY, true);
+    }
+
+    private static void consumeOneFamilyPhoto(ServerPlayer player) {
+        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
+            ItemStack stack = player.getInventory().getItem(slot);
+            if (stack.is(ModItems.FAMILY_PHOTO.get())) {
+                stack.shrink(1);
+                player.inventoryMenu.broadcastChanges();
+                return;
+            }
+        }
     }
 
     private static CompoundTag persisted(Player player) {
