@@ -2,7 +2,10 @@ package com.servermod.backroomroguelike.item;
 
 import com.servermod.backroomroguelike.session.BackroomRunManager;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.particles.ItemParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -32,8 +35,14 @@ public final class FamilyPhotoItem extends Item {
             return InteractionResultHolder.fail(stack);
         }
         if (!BackroomRunManager.extractInPlace(serverPlayer)) return InteractionResultHolder.fail(stack);
+        ItemStack brokenPhoto = stack.copy();
         stack.shrink(1);
-        level.playSound(null, player.blockPosition(), SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
+        level.playSound(null, player.blockPosition(), SoundEvents.ITEM_BREAK, SoundSource.PLAYERS, 1.0F, 1.0F);
+        if (level instanceof ServerLevel serverLevel) {
+            serverLevel.sendParticles(new ItemParticleOption(ParticleTypes.ITEM, brokenPhoto),
+                    player.getX(), player.getY() + 0.6D, player.getZ(),
+                    12, 0.25D, 0.25D, 0.25D, 0.05D);
+        }
         return InteractionResultHolder.consume(stack);
     }
 
