@@ -34,7 +34,6 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityMobGriefingEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingDropsEvent;
-import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
@@ -65,7 +64,7 @@ public final class BackroomRunManager {
     private static final Map<UUID, Extraction> EXTRACTIONS = new HashMap<>();
     private static final Set<UUID> PENDING_ENTRIES = new HashSet<>();
 
-    private record Extraction(BlockPos pos, long endsAt, int announcedSeconds) {
+    private record Extraction(BlockPos pos, long endsAt, int announcedSeconds, long outsideSince, long attemptId) {
     }
 
     private enum FailureReason {
@@ -160,10 +159,11 @@ public final class BackroomRunManager {
         Extraction current = EXTRACTIONS.get(player.getUUID());
         if (current != null && current.pos().equals(pos)) return false;
         Extraction extraction = new Extraction(pos.immutable(),
-                player.level().getGameTime() + BackroomRules.EXTRACTION_TICKS, 10);
+                player.level().getGameTime() + BackroomRules.EXTRACTION_TICKS, 60, -1L,
+                Math.max(1L, player.level().getGameTime()));
         EXTRACTIONS.put(player.getUUID(), extraction);
-        player.sendSystemMessage(Component.literal("撤离读条开始：保持在 4 格内并坚持 10 秒。"));
-        player.displayClientMessage(Component.literal("撤离倒计时：10 秒"), true);
+        player.sendSystemMessage(Component.literal("撤离读条开始：坚持 60 秒；远离电台超过 5 格持续 5 秒会重置。"));
+        player.displayClientMessage(Component.literal("撤离倒计时：60 秒"), true);
         playExtractionTick(player);
         return true;
     }
@@ -175,6 +175,31 @@ public final class BackroomRunManager {
 
     public static boolean isExtracting(ServerPlayer player) {
         return EXTRACTIONS.containsKey(player.getUUID());
+    }
+
+    /**
+     * 当前撤离目标。KubeJS 只读取该状态生成挑战门与增援，不参与结算。
+     */
+    public static BlockPos getExtractionPosition(ServerPlayer player) {
+        Extraction extraction = EXTRACTIONS.get(player.getUUID());
+        return extraction == null ? null : extraction.pos();
+    }
+
+    /**
+     * 当前撤离剩余 tick；没有撤离时为 -1。
+     */
+    public static long getExtractionRemainingTicks(ServerPlayer player) {
+        Extraction extraction = EXTRACTIONS.get(player.getUUID());
+        if (extraction == null) return -1L;
+        return Math.max(0L, extraction.endsAt() - player.level().getGameTime());
+    }
+
+    /**
+     * 每次开始或因离台超时重置都会获得新的正整数编号，供 KubeJS 清理并重建门和增援。
+     */
+    public static long getExtractionAttemptId(ServerPlayer player) {
+        Extraction extraction = EXTRACTIONS.get(player.getUUID());
+        return extraction == null ? 0L : extraction.attemptId();
     }
 
     public static void requestFamilyPhotoConsumption(ServerPlayer player) {
@@ -239,33 +264,42 @@ public final class BackroomRunManager {
     private static void tickExtraction(ServerPlayer player, BackroomRunData data, BackroomRunData.Run run) {
         Extraction extraction = EXTRACTIONS.get(player.getUUID());
         if (extraction == null) return;
+        long now = player.level().getGameTime();
         double dx = player.getX() - (extraction.pos().getX() + 0.5);
         double dy = player.getY() - (extraction.pos().getY() + 0.5);
         double dz = player.getZ() - (extraction.pos().getZ() + 0.5);
-        if (dx * dx + dy * dy + dz * dz > BackroomRules.EXTRACTION_RADIUS_SQ) {
-            EXTRACTIONS.remove(player.getUUID());
-            player.sendSystemMessage(Component.literal("撤离读条已中断。"));
-            player.displayClientMessage(Component.literal("撤离读条已中断"), true);
+        boolean outside = dx * dx + dy * dy + dz * dz > BackroomRules.EXTRACTION_RADIUS_SQ;
+        long outsideSince = extraction.outsideSince();
+        if (!outside) {
+            outsideSince = -1L;
+        } else if (outsideSince < 0L) {
+            outsideSince = now;
+        } else if (now - outsideSince >= BackroomRules.EXTRACTION_OUTSIDE_GRACE_TICKS) {
+            long attemptId = extraction.attemptId() + 1L;
+            Extraction reset = new Extraction(extraction.pos(),
+                    now + BackroomRules.EXTRACTION_TICKS, 60, -1L, attemptId);
+            EXTRACTIONS.put(player.getUUID(), reset);
+            player.sendSystemMessage(Component.literal("远离电台超过 5 秒，撤离进度已重置为 60 秒。"));
+            player.displayClientMessage(Component.literal("撤离进度已重置：60 秒"), true);
+            playExtractionTick(player);
             return;
         }
-        if (player.level().getGameTime() >= extraction.endsAt()) {
+        if (outsideSince != extraction.outsideSince()) {
+            extraction = new Extraction(extraction.pos(), extraction.endsAt(), extraction.announcedSeconds(),
+                    outsideSince, extraction.attemptId());
+            EXTRACTIONS.put(player.getUUID(), extraction);
+        }
+        if (now >= extraction.endsAt()) {
             completeExtraction(player, data, run, "撤离成功，物品已保留。");
             return;
         }
-        long remainingTicks = extraction.endsAt() - player.level().getGameTime();
+        long remainingTicks = extraction.endsAt() - now;
         int remainingSeconds = (int) ((remainingTicks + 19L) / 20L);
         if (remainingSeconds < extraction.announcedSeconds()) {
-            EXTRACTIONS.put(player.getUUID(), new Extraction(extraction.pos(), extraction.endsAt(), remainingSeconds));
+            EXTRACTIONS.put(player.getUUID(), new Extraction(extraction.pos(), extraction.endsAt(), remainingSeconds,
+                    extraction.outsideSince(), extraction.attemptId()));
             player.displayClientMessage(Component.literal("撤离倒计时：" + remainingSeconds + " 秒"), true);
             playExtractionTick(player);
-        }
-    }
-
-    @SubscribeEvent
-    public static void onHurt(LivingHurtEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player && EXTRACTIONS.remove(player.getUUID()) != null) {
-            player.sendSystemMessage(Component.literal("受到伤害，撤离读条已中断。"));
-            player.displayClientMessage(Component.literal("撤离读条已中断"), true);
         }
     }
 

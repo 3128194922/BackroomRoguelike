@@ -2,8 +2,9 @@ package com.servermod.backroomroguelike.session;
 
 public final class BackroomRules {
     public static final long RUN_MILLIS = 20L * 60L * 1000L;
-    public static final long EXTRACTION_TICKS = 200L;
-    public static final double EXTRACTION_RADIUS_SQ = 16.0D;
+    public static final long EXTRACTION_TICKS = 1200L;
+    public static final double EXTRACTION_RADIUS_SQ = 25.0D;
+    public static final long EXTRACTION_OUTSIDE_GRACE_TICKS = 100L;
     public static final int REGION_SPACING_CHUNKS = 4096;
     public static final int REGION_SLOT_COUNT = 256;
     public static final int MAX_TRACKED_CHUNKS = 4096;
