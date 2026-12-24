@@ -40,7 +40,7 @@ public final class MemoryPhotoItem extends Item {
             return InteractionResultHolder.fail(stack);
         }
         if (!BackroomRecoveryData.claim(serverPlayer)) {
-            serverPlayer.sendSystemMessage(Component.literal("没有可找回的武器装备，或背包空间不足。"));
+            serverPlayer.sendSystemMessage(Component.literal("没有可找回的物品。"));
             return InteractionResultHolder.fail(stack);
         }
         ItemStack brokenPhoto = stack.copy();
@@ -51,13 +51,13 @@ public final class MemoryPhotoItem extends Item {
                     player.getX(), player.getY() + 0.6D, player.getZ(),
                     12, 0.25D, 0.25D, 0.25D, 0.05D);
         }
-        serverPlayer.sendSystemMessage(Component.literal("回忆照片已生效，最后一次失败的武器装备已找回。"));
+        serverPlayer.sendSystemMessage(Component.literal("回忆照片已生效，最后一次后室死亡丢失的物品已找回。"));
         return InteractionResultHolder.consume(stack);
     }
 
     @Override
     public void appendHoverText(ItemStack stack, @Nullable Level level, List<Component> tooltip, TooltipFlag flag) {
-        tooltip.add(Component.literal("一次性物品：找回最后一次合法失败丢失的武器装备").withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.literal("一次性物品：找回最后一次后室死亡丢失的物品").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.literal("使用成功后照片会销毁").withStyle(ChatFormatting.DARK_GRAY));
         tooltip.add(Component.literal("只能在后室外使用").withStyle(ChatFormatting.DARK_GRAY));
     }

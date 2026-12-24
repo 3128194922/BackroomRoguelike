@@ -37,7 +37,8 @@ public final class BackroomRecoveryData extends SavedData {
                     ItemStack stack = ItemStack.of(savedItems.getCompound(index));
                     if (!stack.isEmpty()) items.add(stack);
                 }
-                if (!items.isEmpty()) data.snapshots.put(player, items);
+                // 空快照也必须保留，表示该玩家最后一次失败没有可找回物品。
+                data.snapshots.put(player, items);
             } catch (IllegalArgumentException ignored) {
             }
         }
@@ -62,12 +63,11 @@ public final class BackroomRecoveryData extends SavedData {
     }
 
     public void capture(UUID player, List<ItemStack> items) {
-        if (items.isEmpty()) return;
         List<ItemStack> copies = new ArrayList<>(items.size());
         for (ItemStack stack : items) {
             if (!stack.isEmpty()) copies.add(stack.copy());
         }
-        if (copies.isEmpty()) return;
+        // put 覆盖旧快照；空列表同样覆盖，避免继续找回更早一次死亡的装备。
         snapshots.put(player, copies);
         setDirty();
     }
@@ -88,7 +88,6 @@ public final class BackroomRecoveryData extends SavedData {
         BackroomRecoveryData data = get(player.serverLevel());
         List<ItemStack> items = data.copy(player.getUUID());
         if (items.isEmpty()) return false;
-        if (player.getInventory().getFreeSlot() < items.size()) return false;
 
         data.clear(player.getUUID());
         for (ItemStack stack : items) {

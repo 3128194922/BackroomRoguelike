@@ -19,13 +19,9 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ArmorItem;
-import net.minecraft.world.item.DiggerItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.ProjectileWeaponItem;
-import net.minecraft.world.item.ShieldItem;
-import net.minecraft.world.item.SwordItem;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -162,7 +158,7 @@ public final class BackroomRunManager {
                 player.level().getGameTime() + BackroomRules.EXTRACTION_TICKS, 60, -1L,
                 Math.max(1L, player.level().getGameTime()));
         EXTRACTIONS.put(player.getUUID(), extraction);
-        player.sendSystemMessage(Component.literal("撤离读条开始：坚持 60 秒；远离电台超过 5 格持续 5 秒会重置。"));
+        player.sendSystemMessage(Component.literal("撤离读条开始：坚持 60 秒；远离电台超过 5 格持续 5 秒会取消，需重新开启。"));
         player.displayClientMessage(Component.literal("撤离倒计时：60 秒"), true);
         playExtractionTick(player);
         return true;
@@ -275,13 +271,9 @@ public final class BackroomRunManager {
         } else if (outsideSince < 0L) {
             outsideSince = now;
         } else if (now - outsideSince >= BackroomRules.EXTRACTION_OUTSIDE_GRACE_TICKS) {
-            long attemptId = extraction.attemptId() + 1L;
-            Extraction reset = new Extraction(extraction.pos(),
-                    now + BackroomRules.EXTRACTION_TICKS, 60, -1L, attemptId);
-            EXTRACTIONS.put(player.getUUID(), reset);
-            player.sendSystemMessage(Component.literal("远离电台超过 5 秒，撤离进度已重置为 60 秒。"));
-            player.displayClientMessage(Component.literal("撤离进度已重置：60 秒"), true);
-            playExtractionTick(player);
+            EXTRACTIONS.remove(player.getUUID());
+            player.sendSystemMessage(Component.literal("远离电台超过 5 秒，本次撤离已取消，请重新右键电台开启。"));
+            player.displayClientMessage(Component.literal("本次撤离已取消，请重新开启"), true);
             return;
         }
         if (outsideSince != extraction.outsideSince()) {
@@ -310,7 +302,7 @@ public final class BackroomRunManager {
         BackroomRunData.Run run = data.get(player.getUUID());
         if (run == null) return;
         markKeepXp(player);
-        settleFailure(player, data, run, FailureReason.DEATH, "你在后室中死亡，携带装备已损失。", true);
+        settleFailure(player, data, run, FailureReason.DEATH, "你在后室中死亡，携带装备已损失。");
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
@@ -450,18 +442,25 @@ public final class BackroomRunManager {
 
     private static void failAndReturn(ServerPlayer player, BackroomRunData data, BackroomRunData.Run run,
                                       FailureReason reason, String message) {
-        settleFailure(player, data, run, reason, message, reason != FailureReason.UNAUTHORIZED_EXIT);
+        settleFailure(player, data, run, reason, message);
         restoreGameMode(player, run);
         returnToOrigin(player, run);
     }
 
     private static void settleFailure(ServerPlayer player, BackroomRunData data, BackroomRunData.Run run,
-                                      FailureReason reason, String message, boolean captureRecovery) {
+                                      FailureReason reason, String message) {
         if (data.get(player.getUUID()) == null) return;
-        if (captureRecovery) captureRecovery(player);
+        // 只有后室死亡写快照；keepInventory 开关不改变先快照、再清空的顺序。
+        boolean keepInventory = player.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY);
+        if (shouldCaptureRecovery(reason, keepInventory)) captureRecovery(player);
         clearCarriedItems(player);
         finishRun(player, data, run);
         player.sendSystemMessage(Component.literal(message));
+    }
+
+    private static boolean shouldCaptureRecovery(FailureReason reason, boolean keepInventory) {
+        // keepInventory=true 时仍需快照并清空，避免死亡克隆把物品带回；false 时必须在原版掉落前完成。
+        return reason == FailureReason.DEATH;
     }
 
     private static void finishRun(ServerPlayer player, BackroomRunData data, BackroomRunData.Run run) {
@@ -495,21 +494,21 @@ public final class BackroomRunManager {
         Inventory inventory = player.getInventory();
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
             ItemStack stack = inventory.getItem(slot);
-            if (isRecoverable(stack)) recoverable.add(stack.copy());
+            if (isSnapshotItem(stack)) recoverable.add(stack.copy());
         }
+        ItemStack carried = player.containerMenu.getCarried();
+        if (isSnapshotItem(carried)) recoverable.add(carried.copy());
         for (ItemStack stack : CuriosCompat.getEquippedStacks(player)) {
-            if (isRecoverable(stack)) recoverable.add(stack.copy());
+            if (isSnapshotItem(stack)) recoverable.add(stack.copy());
         }
         BackroomRecoveryData.get(player.serverLevel()).capture(player.getUUID(), recoverable);
     }
 
-    private static boolean isRecoverable(ItemStack stack) {
+    private static boolean isSnapshotItem(ItemStack stack) {
         if (stack.isEmpty()) return false;
         Item item = stack.getItem();
-        if (item == ModItems.BACKROOM_ENTRY.get() || item == ModItems.RADIO_CALLER.get()
-                || item == ModItems.MEMORY_PHOTO.get()) return false;
-        return stack.isDamageableItem() || item instanceof ArmorItem || item instanceof ShieldItem
-                || item instanceof SwordItem || item instanceof DiggerItem || item instanceof ProjectileWeaponItem;
+        return item != ModItems.BACKROOM_ENTRY.get() && item != ModItems.RADIO_CALLER.get()
+                && item != ModItems.MEMORY_PHOTO.get();
     }
 
     private static void clearCarriedItems(ServerPlayer player) {
