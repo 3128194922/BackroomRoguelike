@@ -1,6 +1,7 @@
 {
   "itemGroup.backroomroguelike": "Backroom Roguelike",
   "sounds.backroomroguelike.extraction_point_activate": "Extraction beacon activated",
+  "sounds.backroomroguelike.music_backroom_extraction": "Extraction radio broadcast",
   "block.backroomroguelike.extraction_point": "Extraction Radio",
   "item.backroomroguelike.backroom_entry": "Backroom Pass",
   "item.backroomroguelike.radio_caller": "Radio Caller",

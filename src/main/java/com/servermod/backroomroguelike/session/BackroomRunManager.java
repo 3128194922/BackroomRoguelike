@@ -3,12 +3,14 @@ package com.servermod.backroomroguelike.session;
 import com.servermod.backroomroguelike.BackroomRoguelike;
 import com.servermod.backroomroguelike.network.BackroomNetwork;
 import com.servermod.backroomroguelike.registry.ModItems;
+import com.servermod.backroomroguelike.registry.ModSounds;
 import com.servermod.backroomroguelike.world.RoomPool;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundStopSoundPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -60,7 +62,7 @@ public final class BackroomRunManager {
     private static final Map<UUID, Extraction> EXTRACTIONS = new HashMap<>();
     private static final Set<UUID> PENDING_ENTRIES = new HashSet<>();
 
-    private record Extraction(BlockPos pos, long endsAt, int announcedSeconds, long outsideSince, long attemptId) {
+    private record Extraction(BlockPos pos, long endsAt, int announcedPercent, long outsideSince, long attemptId) {
     }
 
     private enum FailureReason {
@@ -154,12 +156,15 @@ public final class BackroomRunManager {
         }
         Extraction current = EXTRACTIONS.get(player.getUUID());
         if (current != null && current.pos().equals(pos)) return false;
+        if (current != null) stopExtractionMusic(player);
+        long now = player.level().getGameTime();
         Extraction extraction = new Extraction(pos.immutable(),
-                player.level().getGameTime() + BackroomRules.EXTRACTION_TICKS, 60, -1L,
-                Math.max(1L, player.level().getGameTime()));
+                now + BackroomRules.EXTRACTION_TICKS, 100, -1L,
+                Math.max(1L, now));
         EXTRACTIONS.put(player.getUUID(), extraction);
-        player.sendSystemMessage(Component.literal("撤离读条开始：坚持 60 秒；远离电台超过 5 格持续 5 秒会取消，需重新开启。"));
-        player.displayClientMessage(Component.literal("撤离倒计时：60 秒"), true);
+        playExtractionMusic(player, pos);
+        player.sendSystemMessage(Component.literal("撤离开始：电台音乐播放结束即撤离成功；远离电台超过 5 格持续 5 秒会取消并重置音乐，需重新开启。"));
+        player.displayClientMessage(Component.literal("撤离倒计时：100%"), true);
         playExtractionTick(player);
         return true;
     }
@@ -191,6 +196,16 @@ public final class BackroomRunManager {
     }
 
     /**
+     * 当前撤离已开始的 tick，供 KubeJS 按音乐波段切换刷新阶段。
+     */
+    public static long getExtractionElapsedTicks(ServerPlayer player) {
+        Extraction extraction = EXTRACTIONS.get(player.getUUID());
+        if (extraction == null) return -1L;
+        long startedAt = extraction.endsAt() - BackroomRules.EXTRACTION_TICKS;
+        return Math.max(0L, player.level().getGameTime() - startedAt);
+    }
+
+    /**
      * 每次开始或因离台超时重置都会获得新的正整数编号，供 KubeJS 清理并重建门和增援。
      */
     public static long getExtractionAttemptId(ServerPlayer player) {
@@ -210,6 +225,7 @@ public final class BackroomRunManager {
         BackroomRunData data = BackroomRunData.get(player.serverLevel());
         BackroomRunData.Run run = data.get(player.getUUID());
         if (run == null) return false;
+        if (EXTRACTIONS.containsKey(player.getUUID())) stopExtractionMusic(player);
         completeExtraction(player, data, run, "已原地撤离，物品已保留。");
         return true;
     }
@@ -272,12 +288,13 @@ public final class BackroomRunManager {
             outsideSince = now;
         } else if (now - outsideSince >= BackroomRules.EXTRACTION_OUTSIDE_GRACE_TICKS) {
             EXTRACTIONS.remove(player.getUUID());
+            stopExtractionMusic(player);
             player.sendSystemMessage(Component.literal("远离电台超过 5 秒，本次撤离已取消，请重新右键电台开启。"));
             player.displayClientMessage(Component.literal("本次撤离已取消，请重新开启"), true);
             return;
         }
         if (outsideSince != extraction.outsideSince()) {
-            extraction = new Extraction(extraction.pos(), extraction.endsAt(), extraction.announcedSeconds(),
+            extraction = new Extraction(extraction.pos(), extraction.endsAt(), extraction.announcedPercent(),
                     outsideSince, extraction.attemptId());
             EXTRACTIONS.put(player.getUUID(), extraction);
         }
@@ -286,12 +303,14 @@ public final class BackroomRunManager {
             return;
         }
         long remainingTicks = extraction.endsAt() - now;
-        int remainingSeconds = (int) ((remainingTicks + 19L) / 20L);
-        if (remainingSeconds < extraction.announcedSeconds()) {
-            EXTRACTIONS.put(player.getUUID(), new Extraction(extraction.pos(), extraction.endsAt(), remainingSeconds,
+        int remainingPercent = (int) Math.min(100L,
+                Math.max(0L, (remainingTicks * 100L + BackroomRules.EXTRACTION_TICKS - 1L) / BackroomRules.EXTRACTION_TICKS));
+        if (remainingPercent < extraction.announcedPercent()) {
+            EXTRACTIONS.put(player.getUUID(), new Extraction(extraction.pos(), extraction.endsAt(), remainingPercent,
                     extraction.outsideSince(), extraction.attemptId()));
-            player.displayClientMessage(Component.literal("撤离倒计时：" + remainingSeconds + " 秒"), true);
-            playExtractionTick(player);
+            player.displayClientMessage(Component.literal("撤离倒计时：" + remainingPercent + "%"), true);
+            // 倒计时改为百分比后，仅在每跨过 10% 节点时提示音，避免覆盖电台音乐。
+            if (remainingPercent % 10 == 0) playExtractionTick(player);
         }
     }
 
@@ -346,6 +365,9 @@ public final class BackroomRunManager {
 
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && EXTRACTIONS.containsKey(player.getUUID())) {
+            stopExtractionMusic(player);
+        }
         EXTRACTIONS.remove(event.getEntity().getUUID());
         if (event.getEntity() instanceof ServerPlayer player && PENDING_ENTRIES.remove(player.getUUID())) {
             BackroomRunData.get(player.serverLevel()).finish(player.getUUID());
@@ -450,6 +472,7 @@ public final class BackroomRunManager {
     private static void settleFailure(ServerPlayer player, BackroomRunData data, BackroomRunData.Run run,
                                       FailureReason reason, String message) {
         if (data.get(player.getUUID()) == null) return;
+        if (EXTRACTIONS.containsKey(player.getUUID())) stopExtractionMusic(player);
         // 只有后室死亡写快照；keepInventory 开关不改变先快照、再清空的顺序。
         boolean keepInventory = player.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY);
         if (shouldCaptureRecovery(reason, keepInventory)) captureRecovery(player);
@@ -585,5 +608,19 @@ public final class BackroomRunManager {
 
     private static void playExtractionTick(ServerPlayer player) {
         player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.6F, 1.0F);
+    }
+
+    private static void playExtractionMusic(ServerPlayer player, BlockPos pos) {
+        player.serverLevel().playSound(null, pos, ModSounds.EXTRACTION_MUSIC.get(), SoundSource.RECORDS, 1.0F, 1.0F);
+    }
+
+    private static void stopExtractionMusic(ServerPlayer player) {
+        MinecraftServer server = player.getServer();
+        if (server == null) return;
+        ClientboundStopSoundPacket packet = new ClientboundStopSoundPacket(
+                ModSounds.EXTRACTION_MUSIC_ID, SoundSource.RECORDS);
+        for (ServerPlayer listener : server.getPlayerList().getPlayers()) {
+            listener.connection.send(packet);
+        }
     }
 }

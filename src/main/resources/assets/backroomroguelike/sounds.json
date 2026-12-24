@@ -4,5 +4,14 @@
     "sounds": [
       "backroomroguelike:extraction_point_activate"
     ]
+  },
+  "music.backroom_extraction": {
+    "subtitle": "sounds.backroomroguelike.music_backroom_extraction",
+    "sounds": [
+      {
+        "name": "backroomroguelike:music/backroom_extraction",
+        "stream": true
+      }
+    ]
   }
 }
