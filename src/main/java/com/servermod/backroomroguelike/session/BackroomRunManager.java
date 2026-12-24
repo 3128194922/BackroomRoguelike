@@ -6,6 +6,7 @@ import com.servermod.backroomroguelike.registry.ModItems;
 import com.servermod.backroomroguelike.registry.ModSounds;
 import com.servermod.backroomroguelike.world.RoomPool;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
@@ -163,7 +164,9 @@ public final class BackroomRunManager {
                 Math.max(1L, now));
         EXTRACTIONS.put(player.getUUID(), extraction);
         playExtractionMusic(player, pos);
-        player.sendSystemMessage(Component.literal("撤离开始：电台音乐播放结束即撤离成功；远离电台超过 5 格持续 5 秒会取消并重置音乐，需重新开启。"));
+        showExtractionRange(player, pos);
+        player.sendSystemMessage(Component.literal(
+                "撤离开始：电台音乐播放结束即撤离成功；以电台所在区块为中心的 3×3 区块（48×48 格）为有效范围，离开范围超过 10 秒会取消并重置音乐，需重新开启。"));
         player.displayClientMessage(Component.literal("撤离倒计时：100%"), true);
         playExtractionTick(player);
         return true;
@@ -176,6 +179,25 @@ public final class BackroomRunManager {
 
     public static boolean isExtracting(ServerPlayer player) {
         return EXTRACTIONS.containsKey(player.getUUID());
+    }
+
+    public static boolean isInExtractionZone(BlockPos station, int blockX, int blockZ) {
+        if (station == null) return false;
+        int centerChunkX = Math.floorDiv(station.getX(), 16);
+        int centerChunkZ = Math.floorDiv(station.getZ(), 16);
+        int chunkX = Math.floorDiv(blockX, 16);
+        int chunkZ = Math.floorDiv(blockZ, 16);
+        return Math.abs(chunkX - centerChunkX) <= BackroomRules.EXTRACTION_CHUNK_RADIUS
+                && Math.abs(chunkZ - centerChunkZ) <= BackroomRules.EXTRACTION_CHUNK_RADIUS;
+    }
+
+    public static boolean isInExtractionOuterZone(BlockPos station, int blockX, int blockZ) {
+        if (!isInExtractionZone(station, blockX, blockZ)) return false;
+        int centerChunkX = Math.floorDiv(station.getX(), 16);
+        int centerChunkZ = Math.floorDiv(station.getZ(), 16);
+        int chunkX = Math.floorDiv(blockX, 16);
+        int chunkZ = Math.floorDiv(blockZ, 16);
+        return chunkX != centerChunkX || chunkZ != centerChunkZ;
     }
 
     /**
@@ -277,10 +299,7 @@ public final class BackroomRunManager {
         Extraction extraction = EXTRACTIONS.get(player.getUUID());
         if (extraction == null) return;
         long now = player.level().getGameTime();
-        double dx = player.getX() - (extraction.pos().getX() + 0.5);
-        double dy = player.getY() - (extraction.pos().getY() + 0.5);
-        double dz = player.getZ() - (extraction.pos().getZ() + 0.5);
-        boolean outside = dx * dx + dy * dy + dz * dz > BackroomRules.EXTRACTION_RADIUS_SQ;
+        boolean outside = !isInExtractionZone(extraction.pos(), player.getBlockX(), player.getBlockZ());
         long outsideSince = extraction.outsideSince();
         if (!outside) {
             outsideSince = -1L;
@@ -289,7 +308,7 @@ public final class BackroomRunManager {
         } else if (now - outsideSince >= BackroomRules.EXTRACTION_OUTSIDE_GRACE_TICKS) {
             EXTRACTIONS.remove(player.getUUID());
             stopExtractionMusic(player);
-            player.sendSystemMessage(Component.literal("远离电台超过 5 秒，本次撤离已取消，请重新右键电台开启。"));
+            player.sendSystemMessage(Component.literal("离开电台所在 3×3 区块范围超过 10 秒，本次撤离已取消，请重新右键电台开启。"));
             player.displayClientMessage(Component.literal("本次撤离已取消，请重新开启"), true);
             return;
         }
@@ -305,12 +324,24 @@ public final class BackroomRunManager {
         long remainingTicks = extraction.endsAt() - now;
         int remainingPercent = (int) Math.min(100L,
                 Math.max(0L, (remainingTicks * 100L + BackroomRules.EXTRACTION_TICKS - 1L) / BackroomRules.EXTRACTION_TICKS));
-        if (remainingPercent < extraction.announcedPercent()) {
+        boolean percentDropped = remainingPercent < extraction.announcedPercent();
+        boolean secondElapsed = now % 20L == 0L;
+        if (percentDropped || secondElapsed) {
             EXTRACTIONS.put(player.getUUID(), new Extraction(extraction.pos(), extraction.endsAt(), remainingPercent,
                     extraction.outsideSince(), extraction.attemptId()));
-            player.displayClientMessage(Component.literal("撤离倒计时：" + remainingPercent + "%"), true);
+            String status = "撤离倒计时：" + remainingPercent + "%";
+            if (outside && outsideSince >= 0L) {
+                long graceRemaining = Math.max(0L,
+                        BackroomRules.EXTRACTION_OUTSIDE_GRACE_TICKS - (now - outsideSince));
+                long graceSeconds = (graceRemaining + 19L) / 20L;
+                status += " · 离开范围：" + graceSeconds + "s 后重置";
+            }
+            player.displayClientMessage(Component.literal(status), true);
             // 倒计时改为百分比后，仅在每跨过 10% 节点时提示音，避免覆盖电台音乐。
-            if (remainingPercent % 10 == 0) playExtractionTick(player);
+            if (percentDropped && remainingPercent % 10 == 0) playExtractionTick(player);
+        }
+        if (now % 10L == 0L) {
+            showExtractionRange(player, extraction.pos());
         }
     }
 
@@ -612,6 +643,37 @@ public final class BackroomRunManager {
 
     private static void playExtractionMusic(ServerPlayer player, BlockPos pos) {
         player.serverLevel().playSound(null, pos, ModSounds.EXTRACTION_MUSIC.get(), SoundSource.RECORDS, 1.0F, 1.0F);
+    }
+
+    private static void showExtractionRange(ServerPlayer player, BlockPos station) {
+        int centerChunkX = Math.floorDiv(station.getX(), 16);
+        int centerChunkZ = Math.floorDiv(station.getZ(), 16);
+        int radius = BackroomRules.EXTRACTION_CHUNK_RADIUS;
+        double minX = (centerChunkX - radius) * 16.0D + 0.08D;
+        double maxX = (centerChunkX + radius + 1) * 16.0D - 0.08D;
+        double minZ = (centerChunkZ - radius) * 16.0D + 0.08D;
+        double maxZ = (centerChunkZ + radius + 1) * 16.0D - 0.08D;
+        double y = player.getY() + 0.15D;
+        for (double x = minX; x <= maxX + 0.01D; x += 3.0D) {
+            sendExtractionRangeParticle(player, x, y, minZ);
+            sendExtractionRangeParticle(player, x, y, maxZ);
+        }
+        for (double z = minZ; z <= maxZ + 0.01D; z += 3.0D) {
+            sendExtractionRangeParticle(player, minX, y, z);
+            sendExtractionRangeParticle(player, maxX, y, z);
+        }
+        for (int height = 0; height < 5; height++) {
+            double cornerY = y + height * 0.9D;
+            sendExtractionRangeParticle(player, minX, cornerY, minZ);
+            sendExtractionRangeParticle(player, minX, cornerY, maxZ);
+            sendExtractionRangeParticle(player, maxX, cornerY, minZ);
+            sendExtractionRangeParticle(player, maxX, cornerY, maxZ);
+        }
+    }
+
+    private static void sendExtractionRangeParticle(ServerPlayer player, double x, double y, double z) {
+        player.serverLevel().sendParticles(player, ParticleTypes.END_ROD, true,
+                x, y, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
     }
 
     private static void stopExtractionMusic(ServerPlayer player) {
